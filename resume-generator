@@ -1,0 +1,275 @@
+# ========================================
+# ATS Resume Pro - AI Powered (Colab Ready) - FIXED UI
+# ========================================
+# Run this in Google Colab or Jupyter
+
+!pip install flask flask-cors nest-asyncio openai -q
+!fuser -k 5001/tcp 2>/dev/null || echo "Port clear"
+
+import nest_asyncio
+import threading, time, os
+from flask import Flask, request, jsonify
+from flask_cors import CORS
+from openai import OpenAI
+import json
+
+nest_asyncio.apply()
+
+# ⚠️ NEVER expose API keys in production - Colab only!
+os.environ["OPENAI_API_KEY"] = "sk-proj-my_openai_api_key"
+
+app = Flask(__name__)
+CORS(app)
+
+# OpenAI Client
+client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+
+frontend_html = '''<!DOCTYPE html>
+<html>
+<head>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;700;900&family=Libre+Baskerville&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .resume-paper {
+            font-family: 'Libre Baskerville', serif;
+            max-width: 210mm;
+            width: 100%;
+            min-height: 297mm;
+            box-sizing: border-box;
+            padding: 40px;
+        }
+        @media print {
+            .no-print { display: none !important; }
+            .resume-paper {
+                margin: 0;
+                box-shadow: none;
+                border: none;
+                max-width: 210mm;
+                width: 100%;
+                min-height: 297mm;
+                padding: 40px;
+            }
+            body { background: white; }
+        }
+        .resume-paper p, .resume-paper div, .resume-paper span {
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            hyphens: auto;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-200">
+    <div class="flex h-screen overflow-hidden">
+        <!-- LEFT PANEL - INPUTS -->
+        <div class="w-1/3 h-full overflow-y-auto p-8 bg-slate-800 border-r border-slate-700 no-print">
+            <div class="flex items-center gap-3 mb-8">
+                <div class="bg-blue-600 p-2 rounded-lg font-black text-white">🤖 AI</div>
+                <h1 class="text-xl font-black tracking-tight uppercase">Resume Pro</h1>
+            </div>
+
+            <div class="space-y-6">
+                <div>
+                    <label class="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Full Name</label>
+                    <input type="text" id="n" class="w-full mt-2 p-3 bg-slate-900 border border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none" placeholder="John Doe">
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Target Job Title</label>
+                    <input type="text" id="j" class="w-full mt-2 p-3 bg-slate-900 border border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Senior Data Scientist">
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Job Description (ATS Keywords)</label>
+                    <textarea id="jd" class="w-full mt-2 p-3 bg-slate-900 border border-slate-700 rounded-xl h-24 text-xs" placeholder="Paste job posting here..."></textarea>
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Your Experience (Raw)</label>
+                    <textarea id="exp" class="w-full mt-2 p-3 bg-slate-900 border border-slate-700 rounded-xl h-48 text-sm" placeholder="Worked at Google as engineer&#10;Built ML models&#10;Led team of 5..."></textarea>
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Skills (comma separated)</label>
+                    <input type="text" id="s" class="w-full mt-2 p-3 bg-slate-900 border border-slate-700 rounded-xl" placeholder="Python, SQL, TensorFlow, Leadership">
+                </div>
+                <button onclick="build()" class="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-black py-4 rounded-xl transition-all shadow-xl uppercase tracking-widest text-sm">
+                    🎯 AI Generate Resume
+                </button>
+            </div>
+        </div>
+
+        <!-- RIGHT PANEL - OUTPUT -->
+        <div class="flex-1 h-full overflow-y-auto p-12 bg-slate-900 flex justify-center">
+            <div id="out" class="bg-white text-slate-900 shadow-2xl resume-paper relative w-full max-w-4xl mx-auto">
+                <div class="h-96 flex flex-col items-center justify-center text-slate-400">
+                    <div class="text-6xl mb-6">⚡</div>
+                    <p class="text-xl italic text-center max-w-md mx-auto">AI-powered resume generation ready. Fill form and click Generate.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    async function build() {
+        const out = document.getElementById("out");
+        out.innerHTML = '<div class="flex items-center justify-center h-96"><div class="animate-pulse text-blue-500 font-bold text-2xl">🤖 AI is optimizing your resume for ATS...</div></div>';
+
+        try {
+            const res = await fetch('/api/generate-resume', {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    name: document.getElementById("n").value || "Your Name",
+                    target_job: document.getElementById("j").value || "Professional",
+                    job_desc: document.getElementById("jd").value,
+                    exp: document.getElementById("exp").value,
+                    skills: document.getElementById("s").value
+                })
+            });
+            const d = await res.json();
+
+            // Fixed skills variable reference
+            const skillsDisplay = Array.isArray(d.skills) ? d.skills.slice(0, 12).join(', ') : d.skills || '';
+
+            out.innerHTML = `
+            <header class="border-b-4 border-slate-900 pb-8 mb-10">
+                <div class="flex justify-between items-start">
+                    <div>
+                        <h1 class="text-5xl font-black tracking-tighter uppercase mb-2">${d.name}</h1>
+                        <p class="text-blue-600 font-bold text-xl tracking-[0.3em] uppercase">${d.job}</p>
+                    </div>
+                    <div class="no-print bg-gradient-to-br from-emerald-100 to-emerald-200 p-6 rounded-xl text-center border-2 border-emerald-300 shadow-lg">
+                        <div class="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">AI ATS Score</div>
+                        <div class="text-4xl font-black text-emerald-700">${Math.round(d.score)}%</div>
+                    </div>
+                </div>
+            </header>
+
+            <div class="grid grid-cols-8 gap-6">
+                <div class="col-span-5">
+                    <section class="mb-10">
+                        <h3 class="text-xs font-black uppercase tracking-widest text-slate-400 mb-4 border-b pb-1 border-slate-200">Professional Summary</h3>
+                        <div class="text-sm leading-relaxed text-slate-700">${d.summary}</div>
+                    </section>
+
+                    <section class="mb-10">
+                        <h3 class="text-xs font-black uppercase tracking-widest text-slate-400 mb-4 border-b pb-1 border-slate-200">Professional Experience</h3>
+                        <div class="text-sm text-slate-800 space-y-3 leading-relaxed">${d.experience}</div>
+                    </section>
+                </div>
+
+                <div class="col-span-3 bg-slate-50 p-6 rounded-lg h-fit border border-slate-100">
+                    <h3 class="text-xs font-black uppercase tracking-widest text-slate-400 mb-4 border-b pb-1 border-slate-200">Key Skills</h3>
+                    <div class="space-y-1 mb-6">
+                        ${skillsDisplay.split(',').slice(0,8).map(skill => 
+                            `<div class="flex items-center justify-between text-sm py-1">
+                                <span class="text-slate-700 truncate">${skill.trim()}</span>
+                                <div class="w-20 h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                                    <div class="bg-gradient-to-r from-blue-500 to-purple-500 h-full rounded-full" style="width: 92%"></div>
+                                </div>
+                            </div>`
+                        ).join('')}
+                    </div>
+                    
+                    <button onclick="window.print()" class="no-print w-full bg-gradient-to-r from-slate-800 to-slate-900 text-white font-bold py-3 rounded-lg hover:from-blue-600 hover:to-purple-600 transition-all uppercase text-xs tracking-widest shadow-lg">
+                        📄 Print/Save PDF
+                    </button>
+                </div>
+            </div>`;
+        } catch(e) {
+            out.innerHTML = '<div class="text-red-400 text-center p-12 text-lg">Error generating resume. Check console for details.</div>';
+            console.error('Resume generation error:', e);
+        }
+    }
+    </script>
+</body>
+</html>'''
+
+@app.route('/')
+def home():
+    return frontend_html
+
+@app.route('/api/generate-resume', methods=['POST'])
+def generate_resume():
+    try:
+        data = request.json or {}
+        name = data.get('name', 'Your Name')
+        job = data.get('target_job', 'Professional')
+        job_desc = data.get('job_desc', '')
+        experience = data.get('exp', '')
+        skills_raw = data.get('skills', '')
+        skills = [s.strip() for s in skills_raw.split(',') if s.strip()]
+
+        # AI Resume Generation Prompt
+        prompt = f"""You are an expert ATS-optimized resume writer. Create a perfect resume section for:
+
+JOB TITLE: {job}
+JOB DESCRIPTION: {job_desc}
+CANDIDATE SKILLS: {skills_raw}
+CANDIDATE EXPERIENCE: {experience}
+
+RESPOND WITH EXACTLY THIS JSON FORMAT (no extra text):
+{{
+  "summary": "2-3 sentence professional summary optimized for {job}",
+  "experience": "HTML formatted bullet points (<p>• text</p> or <div>• text</div>) - ATS optimized, quantified achievements, action verbs",
+  "score": 85
+}}
+
+Make experience bullets:
+- Start with strong action verbs
+- Include quantifiable results
+- Match job description keywords
+- Professional executive tone"""
+
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            max_tokens=1500
+        )
+
+        ai_response = json.loads(response.choices[0].message.content.strip())
+
+        # Fallbacks
+        summary = ai_response.get('summary', f"Seasoned {job} with proven expertise driving business impact.")
+        experience_html = ai_response.get('experience', "<p>• Add your experience to generate AI-optimized bullets.</p>")
+        ai_score = ai_response.get('score', 85)
+
+        # Keyword match boost
+        keyword_boost = sum(1 for skill in skills if skill.lower() in job_desc.lower()) * 3
+        final_score = min(98, ai_score + keyword_boost)
+
+        return jsonify({
+            'name': name,
+            'job': job,
+            'summary': summary,
+            'skills': skills[:12],
+            'experience': experience_html,
+            'score': final_score
+        })
+
+    except json.JSONDecodeError:
+        return jsonify({
+            'name': data.get('name', 'Error'),
+            'job': data.get('target_job', 'Error'),
+            'summary': 'AI response format error. Using template.',
+            'skills': [],
+            'experience': '<p>• Service temporarily unavailable. Please try again.</p>',
+            'score': 75
+        }), 500
+    except Exception as e:
+        return jsonify({
+            'name': data.get('name', 'Error'),
+            'job': data.get('target_job', 'Error'),
+            'summary': 'AI service temporarily unavailable.',
+            'skills': [],
+            'experience': '<p>• Service temporarily unavailable. Please try again.</p>',
+            'score': 0
+        }), 500
+
+# 🚀 Start Server
+def run_app():
+    app.run(host='0.0.0.0', port=5001, debug=False)
+
+threading.Thread(target=run_app, daemon=True).start()
+time.sleep(3)
+print("✅ AI Resume Pro is LIVE!")
+print("🌐 Use the URL from localtunnel below")
+!npx localtunnel --port 5001
